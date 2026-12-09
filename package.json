@@ -1,6 +1,6 @@
 {
   "name": "@vybebot/sdk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Receive signed VybeBot events and manage connector watches from bot code.",
   "license": "Apache-2.0",
   "repository": {
@@ -47,15 +47,31 @@
   "exports": {
     "./events": {
       "types": "./dist/events/index.d.ts",
-      "import": "./dist/events/index.js"
+      "import": "./dist/events/index.js",
+      "default": "./dist/events/index.js"
     },
     "./connectors": {
       "types": "./dist/connectors/index.d.ts",
-      "import": "./dist/connectors/index.js"
+      "import": "./dist/connectors/index.js",
+      "default": "./dist/connectors/index.js"
     },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
-      "import": "./dist/testing/index.js"
+      "import": "./dist/testing/index.js",
+      "default": "./dist/testing/index.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "events": [
+        "dist/events/index.d.ts"
+      ],
+      "connectors": [
+        "dist/connectors/index.d.ts"
+      ],
+      "testing": [
+        "dist/testing/index.d.ts"
+      ]
     }
   },
   "publishConfig": {
