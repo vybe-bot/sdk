@@ -48,6 +48,27 @@ try {
       server.close();
     }
   `], project);
+  // Votes use Express, an optional peer: install it the way a bot would.
+  run([npmCli, "install", "--no-audit", "--no-fund", "express@^5.1.0"], project);
+  run(["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { mkdtempSync } from "node:fs";
+    import { tmpdir } from "node:os";
+    import { join } from "node:path";
+    import { createConfiguredVoteReceiver, signVoteBody, voteUrl, VOTE_WEBHOOK_PATH } from "@vybebot/sdk/votes";
+    assert.equal(VOTE_WEBHOOK_PATH, "/votes/webhook");
+    assert.match(signVoteBody("s", "1700000000", Buffer.from("{}")), /^v1=[a-f0-9]{64}$/);
+    assert.equal(voteUrl({ VYBEBOT_VOTE_URL: "https://vybebot.com/explore/x" }), "https://vybebot.com/explore/x");
+    const receiver = createConfiguredVoteReceiver(() => {}, {
+      PERSISTENT_DATA_DIR: mkdtempSync(join(tmpdir(), "votes-")),
+      VYBEBOT_VOTE_SIGNING_SECRET: "x".repeat(32),
+      VYBEBOT_VOTE_PROJECT_ID: "project-1",
+      VYBEBOT_VOTE_LISTING_ID: "listing-1",
+      VYBEBOT_VOTE_APPLICATION_ID: "123456789012345678",
+    });
+    assert.equal(typeof receiver.router, "function");
+    receiver.inbox.close();
+  `], project);
 } finally {
   rmSync(project, { recursive: true, force: true });
 }

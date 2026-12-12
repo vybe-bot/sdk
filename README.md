@@ -1,6 +1,6 @@
 # VybeBot SDK
 
-Server-side receiver for signed VybeBot events. Requires Node 22.13 or later. The receiver supports Twitch stream alerts and YouTube public video upload alerts.
+Server-side receiver for signed VybeBot events and Explore votes. Requires Node 22.13 or later. The events receiver supports Twitch stream alerts and YouTube public video upload alerts; `@vybebot/sdk/votes` receives votes from the VybeBot Explore directory.
 Explicit Twitch offline watches generate `stream.offline` after the reconnect window. Register a handler with `onVybeBotEvent("twitch", "stream.offline", handler)` to receive them.
 
 YouTube upload watches generate `video.uploaded`. Register a handler with `onVybeBotEvent("youtube", "video.uploaded", handler)`. The event data includes `videoId`, `title`, `url`, and `thumbnailUrl`.
@@ -50,3 +50,30 @@ await watches.remove("twitch", watch.id);
 
 Pass `firstPage.nextCursor` as `cursor` when it is present to get the next page. Your bot determines who may change watches and how to associate them with its own server or user lists. Watch API errors expose `status`, `code`, and `retryAfterMs` when the server provides it.
 
+
+## Explore votes
+
+`@vybebot/sdk/votes` receives the signed `vote.accepted` events VybeBot sends when someone votes for a bot listed on Explore, and runs a reward exactly once per vote. It needs Express 5 (an optional peer dependency) and uses the built-in `node:sqlite`.
+
+```ts
+import { startVoteApi, voteUrl } from "@vybebot/sdk/votes";
+
+// Synchronous SQL only, against the supplied database. It commits in the
+// same transaction as the inbox record, so a vote is never rewarded twice.
+startVoteApi((database, event) => {
+  database
+    .prepare("UPDATE wallets SET coins = coins + 100 WHERE user_id = ?")
+    .run(event.data.voter.id);
+});
+
+// For a "Vote for us" button. Never build the URL from IDs.
+const url = voteUrl();
+```
+
+For an existing Express 5 server, use `createConfiguredVoteReceiver(reward)` and mount its `router` before `express.json()` and any session or auth middleware, then call `inbox.close()` at shutdown. The router answers on `/votes/webhook` and `/api/votes/webhook`.
+
+VybeBot provisions `VYBEBOT_VOTE_SIGNING_SECRET`, `VYBEBOT_VOTE_PROJECT_ID`, `VYBEBOT_VOTE_LISTING_ID`, `VYBEBOT_VOTE_APPLICATION_ID` and `VYBEBOT_VOTE_URL` at deployment. Keep `PERSISTENT_DATA_DIR` on durable storage: the inbox lives in `directory-votes.sqlite` there. Missing settings fail at startup.
+
+The signature header is `X-VybeBot-Signature: v1=<hex>`, an HMAC-SHA256 over `X-VybeBot-Timestamp`, a period and the raw body, within 300 seconds. Bodies are limited to 16 KiB. Secret rotation accepts an explicit previous key for at most 24 hours. Signed test events (`test: true`) are recorded and answered but grant nothing. Rewards that call external APIs need their own idempotent adapter.
+
+`signVoteBody()` and `parseVoteEvent()` are exported for tests.

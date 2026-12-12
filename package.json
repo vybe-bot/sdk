@@ -1,7 +1,7 @@
 {
   "name": "@vybebot/sdk",
-  "version": "1.0.1",
-  "description": "Receive signed VybeBot events and manage connector watches from bot code.",
+  "version": "1.1.0",
+  "description": "Receive signed VybeBot events and votes, and manage connector watches from bot code.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -16,7 +16,8 @@
     "discord",
     "twitch",
     "youtube",
-    "webhooks"
+    "webhooks",
+    "votes"
   ],
   "private": false,
   "type": "module",
@@ -59,6 +60,11 @@
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
+    },
+    "./votes": {
+      "types": "./dist/votes/index.d.ts",
+      "import": "./dist/votes/index.js",
+      "default": "./dist/votes/index.js"
     }
   },
   "typesVersions": {
@@ -71,6 +77,9 @@
       ],
       "testing": [
         "dist/testing/index.d.ts"
+      ],
+      "votes": [
+        "dist/votes/index.d.ts"
       ]
     }
   },
