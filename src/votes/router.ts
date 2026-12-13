@@ -4,6 +4,7 @@ import {
   parseVoteEvent, verifyVoteSignature, VoteWebhookError,
   VOTE_WEBHOOK_MAX_BYTES, VOTE_WEBHOOK_PATH,
 } from "./protocol.js";
+import { capturedRawBody } from "../http/raw-body.js";
 
 export interface VoteRouterOptions {
   signingSecret: string;
@@ -19,7 +20,11 @@ export interface VoteRouterOptions {
   nowSeconds?: () => number;
 }
 
-/** Mount BEFORE express.json() and dashboard session/auth middleware. */
+/**
+ * Mount on the bot's one Express app, before any browser session or auth
+ * middleware. Works before `express.json()`, or after it when the parser uses
+ * `verify: captureRawBody`.
+ */
 export function createVoteRouter(options: VoteRouterOptions): Router {
   if (Buffer.byteLength(options.signingSecret) < 32 ||
     !/^[A-Za-z0-9_-]{1,128}$/.test(options.projectId) ||
@@ -33,14 +38,36 @@ export function createVoteRouter(options: VoteRouterOptions): Router {
     throw new Error("Invalid vote secret rotation configuration");
   }
   const router = express.Router();
-  router.post([VOTE_WEBHOOK_PATH, `/api${VOTE_WEBHOOK_PATH}`], express.raw({ type: "application/json", limit: VOTE_WEBHOOK_MAX_BYTES, inflate: false }), (req, res) => {
+  const readRaw = express.raw({ type: "application/json", limit: VOTE_WEBHOOK_MAX_BYTES, inflate: false });
+  let warned = false;
+  router.post([VOTE_WEBHOOK_PATH, `/api${VOTE_WEBHOOK_PATH}`], (req, res, next) => {
+    // A shared parser with captureRawBody already read the body: use those bytes.
+    if (capturedRawBody(req)) return next();
+    readRaw(req, res, next);
+  }, (req, res) => {
     try {
-      if (!Buffer.isBuffer(req.body)) throw new VoteWebhookError(415, "raw_json_required");
+      const captured = capturedRawBody(req);
+      if (captured) {
+        // Hold captured bodies to the same rules as the router's own reader.
+        if (!req.is("application/json")) throw new VoteWebhookError(415, "raw_json_required");
+        const encoding = (req.get("Content-Encoding") ?? "identity").toLowerCase();
+        if (encoding !== "identity") throw new VoteWebhookError(415, "content_encoding_unsupported");
+        if (captured.length > VOTE_WEBHOOK_MAX_BYTES) throw new VoteWebhookError(413, "payload_too_large");
+      }
+      const rawBody = captured ?? (Buffer.isBuffer(req.body) ? req.body : undefined);
+      if (!rawBody) {
+        // A JSON request whose body is gone was parsed earlier without captureRawBody.
+        if (!warned && req.is("application/json")) {
+          console.error("[VybeBot SDK] Vote receiver mounted after express.json() without captureRawBody.");
+          warned = true;
+        }
+        throw new VoteWebhookError(415, "raw_json_required");
+      }
       const verification = {
         secret: options.signingSecret,
         timestamp: req.get("X-VybeBot-Timestamp"),
         signature: req.get("X-VybeBot-Signature"),
-        rawBody: req.body,
+        rawBody,
         nowSeconds: options.nowSeconds?.() ?? Math.floor(Date.now() / 1000),
       };
       try { verifyVoteSignature(verification); }
@@ -49,7 +76,7 @@ export function createVoteRouter(options: VoteRouterOptions): Router {
         verifyVoteSignature({...verification,secret:options.previousSigningSecret});
       }
       let payload: unknown;
-      try { payload = JSON.parse(req.body.toString("utf8")); }
+      try { payload = JSON.parse(rawBody.toString("utf8")); }
       catch { throw new VoteWebhookError(422, "invalid_event"); }
       const event = parseVoteEvent(payload);
       if (req.get("X-VybeBot-Event-Id") !== event.id) throw new VoteWebhookError(422, "event_id_mismatch");

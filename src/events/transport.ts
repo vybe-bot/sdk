@@ -14,9 +14,7 @@ function eventPath(): string {
   return path;
 }
 
-export function captureRawBody(req: { rawBody?: Buffer } | NodeJS.ReadableStream, _res: unknown, buffer: Buffer): void {
-  (req as { rawBody?: Buffer }).rawBody = buffer;
-}
+export { captureRawBody } from "../http/raw-body.js";
 
 export function createVybeBotEventsRouter(): Router {
   requireSecret();
@@ -49,6 +47,11 @@ export function createVybeBotEventsRouter(): Router {
   return router;
 }
 
+/**
+ * @deprecated Starts a server that can only serve this receiver, so nothing else
+ * can be added to the bot later. Create one Express app for the whole bot
+ * instead and mount `createVybeBotEventsRouter()` on it.
+ */
 export async function startVybeBotEventServer(): Promise<Server> {
   requireSecret();
   const path = eventPath();

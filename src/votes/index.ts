@@ -35,7 +35,11 @@ export function createConfiguredVoteReceiver(reward: VoteRewardHandler, env: Nod
   }
 }
 
-/** Plain bots only. Dashboard bots must mount the router on their existing API. */
+/**
+ * @deprecated Starts a server that can only serve votes, so nothing else can be
+ * added to the bot later. Create one Express app for the whole bot instead and
+ * mount `createConfiguredVoteReceiver(reward).router` on it.
+ */
 export function startVoteApi(reward: VoteRewardHandler, port = 3000): ReturnType<express.Express["listen"]> {
   const receiver = createConfiguredVoteReceiver(reward);
   const app = express();
@@ -49,6 +53,7 @@ export function startVoteApi(reward: VoteRewardHandler, port = 3000): ReturnType
 export * from "./protocol.js";
 export * from "./inbox.js";
 export * from "./router.js";
+export { captureRawBody } from "../http/raw-body.js";
 
 /** Canonical website voting URL provisioned by the platform. */
 export function voteUrl(env: NodeJS.ProcessEnv = process.env): string {

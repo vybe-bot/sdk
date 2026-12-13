@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VoteInbox, type VoteRewardHandler } from "./inbox.js";
 import { parseVoteEvent, signVoteBody, type VoteEventV1 } from "./protocol.js";
 import { createVoteRouter } from "./router.js";
-import { createConfiguredVoteReceiver } from "./index.js";
+import { captureRawBody, createConfiguredVoteReceiver } from "./index.js";
 
 const secret = "test-signing-secret-at-least-32-characters";
 const now = Math.floor(Date.parse("2026-10-05T12:00:00.000Z") / 1000);
@@ -161,5 +161,76 @@ describe("signed durable vote receiver", () => {
   it("requires explicit durable runtime configuration", () => {
     expect(() => createConfiguredVoteReceiver(() => {}, {})).toThrow("PERSISTENT_DATA_DIR");
     expect(() => createConfiguredVoteReceiver(() => {}, { PERSISTENT_DATA_DIR: ".data" })).toThrow("absolute persistent");
+  });
+});
+
+describe("vote receiver on a shared Express app", () => {
+  let directory: string;
+  let inbox: VoteInbox;
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "vybebot-vote-shared-"));
+    inbox = new VoteInbox(join(directory, "votes.sqlite"));
+    inbox.database.exec("CREATE TABLE balances (user_id TEXT PRIMARY KEY, coins INTEGER NOT NULL)");
+  });
+  afterEach(() => {
+    inbox.close();
+    rmSync(directory, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  const reward: VoteRewardHandler = (database, event) => {
+    database.prepare(`INSERT INTO balances(user_id, coins) VALUES (?, 100)
+      ON CONFLICT(user_id) DO UPDATE SET coins = coins + 100`).run(event.data.voter.id);
+  };
+  function appWith(order: "router first" | "raw capture" | "parsed only") {
+    const app = express();
+    if (order === "raw capture") app.use(express.json({ verify: captureRawBody, limit: "1mb" }));
+    if (order === "parsed only") app.use(express.json());
+    app.use(createVoteRouter({ signingSecret: secret, projectId: "project-1", listingId: "listing-1", applicationId: baseEvent.data.bot.id, inbox, reward, nowSeconds: () => now }));
+    if (order === "router first") app.use(express.json());
+    // Other routes on the same app keep working.
+    app.post("/topgg/webhook", (req, res) => { res.json({ got: req.body?.user ?? null }); });
+    return app;
+  }
+  function signed(app: express.Express, body: string, headers: Record<string, string> = {}) {
+    const timestamp = String(now);
+    return request(app).post("/votes/webhook").set("Content-Type", "application/json")
+      .set("X-VybeBot-Timestamp", timestamp).set("X-VybeBot-Event-Id", baseEvent.id)
+      .set("X-VybeBot-Signature", signVoteBody(secret, timestamp, Buffer.from(body))).set(headers).send(body);
+  }
+  function coins() { return inbox.database.prepare("SELECT coins FROM balances").get()?.coins ?? 0; }
+
+  it.each(["router first", "raw capture", "parsed only"] as const)("mounts with %s", async (order) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const app = appWith(order);
+    const response = await signed(app, JSON.stringify(baseEvent));
+    expect(response.status).toBe(order === "parsed only" ? 415 : 200);
+    expect(coins()).toBe(order === "parsed only" ? 0 : 100);
+    expect(error).toHaveBeenCalledTimes(order === "parsed only" ? 1 : 0);
+    expect((await request(app).post("/topgg/webhook").send({ user: "u1" })).body).toEqual({ got: "u1" });
+  });
+
+  it("checks captured bytes, so a re-serialized body fails the signature", async () => {
+    const app = appWith("raw capture");
+    const spaced = JSON.stringify(baseEvent, null, 2);
+    const timestamp = String(now);
+    const response = await request(app).post("/votes/webhook").set("Content-Type", "application/json")
+      .set("X-VybeBot-Timestamp", timestamp).set("X-VybeBot-Event-Id", baseEvent.id)
+      .set("X-VybeBot-Signature", signVoteBody(secret, timestamp, Buffer.from(JSON.stringify(baseEvent)))).send(spaced);
+    expect(response.status).toBe(401);
+    expect(coins()).toBe(0);
+  });
+
+  it("holds captured bodies to the receiver's own size and encoding limits", async () => {
+    const app = appWith("raw capture");
+    const padded = JSON.stringify({ ...baseEvent, padding: "x".repeat(20 * 1024) });
+    expect((await signed(app, padded)).status).toBe(413);
+    expect((await signed(app, JSON.stringify(baseEvent), { "Content-Encoding": "identity" })).status).toBe(200);
+    expect(coins()).toBe(100);
+  });
+
+  it("exports the same captureRawBody from votes and events", async () => {
+    const events = await import("../events/index.js");
+    expect(events.captureRawBody).toBe(captureRawBody);
   });
 });
